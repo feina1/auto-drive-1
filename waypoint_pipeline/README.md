@@ -135,7 +135,9 @@ npz 18 个字段、`Frames`/`ImageDataset`/`FeatureDataset` 接口、全部配�
 | [TRAINING_PLAN.md](TRAINING_PLAN.md) | 实验矩阵 E0–E7、判据、预算、风险 |
 | [PROJECT_LOCATION.md](PROJECT_LOCATION.md) | 与论文/开源的阶段定位（当前 L1.5） |
 | [ITERATION_LOG.md](ITERATION_LOG.md) | 每版一张诊断图 + 点评（内部） |
+| [MILESTONE_20261119.md](MILESTONE_20261119.md) | **2026-11-19 节点纪要**：v1 基座封版 + 偏移注入 / 影子采集 / 合训 / 对比四步计划 |
 | [Controller验证方案.md](Controller验证方案.md) | 控制器时序验证要求与结论 |
+| [公式清单_validate_controller_offset.md](公式清单_validate_controller_offset.md) | 偏移注入验证脚本：关键逻辑伪代码 + 47 条公式（编号、推导、代码行号） |
 
 ---
 
