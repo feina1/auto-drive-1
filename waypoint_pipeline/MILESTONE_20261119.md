@@ -128,9 +128,11 @@ ego 系里形成一个 41° 的大折角，`polyline_curvature` 把它当急弯�
 - **绝不写回** `output/best_geo_params.json`（那是原控制器的调参结果）；
 - 产物目录 `output/validate_controller_offset/`：
   - `metrics.json`：注入次数、每次恢复距离/时间、最大横向误差、出界/碰撞、完成圈数；
-  - `drive_log.csv`：10 Hz 行驶日志（含注入标记）；
+  - `drive_log.csv`：10 Hz 行驶日志（含注入标记；`steering`/`throttle_brake` 是实际下发值，
+    `steer_raw`/`throttle_raw` 是整形前的控制器原始值）；
   - `injection_log.csv`：注入记录；
-  - `plots.png`：横向误差曲线 + 恢复过程 + 航向误差。
+  - `plots.png`：轨迹（注入点按左/右着色）+ 横向/航向误差 + 速度 + 原始 vs 下发指令 + 变化率与加速度；
+  - `inject_random.png`：随机性专图——每次注入的方向与幅值律、横/纵幅值散布图。
 
 ### 2.6 验收标准（建议）
 

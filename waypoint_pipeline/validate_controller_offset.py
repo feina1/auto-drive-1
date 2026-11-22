@@ -39,6 +39,7 @@ waypoints 生成 (make_wp_merge, 不是 make_wp):
   drive_log.csv      10 Hz 行驶日志 (带注入编号)
   injection_log.csv  每次注入的数值与恢复结果
   plots.png          轨迹 / 横向误差 / 航向误差 / 速度 / steer / throttle
+  inject_random.png  随机性专图: 每次注入的方向与幅值 / 幅值散布
 
 窗口提示 (--render; 屏显英文, 控制台中文):
   距下次注入 <= --pre-warn-m 先出 "INCOMING INJECTION #n" (带本次随机幅度);
@@ -717,8 +718,9 @@ def run(quick=False, render=False, speed_kmh=DEFAULT_SPEED_KMH,
             s_car = s_now
             lat, theta_now = lateral_error(ref, ego_xy, s_car)
             action = ctrl.compute(wp_ego, float(v.speed_km_h), DT)
-            # 指令整形: 先按 0.1 吸附油门 (与 validate_controller 一致), 再限变化率
-            action = limiter.apply(action[0], round(action[1] * 10) / 10)
+            # 指令整形: 先按 0.1 吸附油门 (与 validate_controller 一致), 再限变 化率
+            raw_steer, raw_thr = float(action[0]), round(action[1] * 10) / 10
+            action = limiter.apply(raw_steer, raw_thr)
             if render and banner is None:
                 banner = InjectionBanner(env, hold_s=banner_seconds)
             if render and overlay_np is None and overlay:
@@ -732,6 +734,7 @@ def run(quick=False, render=False, speed_kmh=DEFAULT_SPEED_KMH,
                 t=round(sim_t, 3), x=float(ego_xy[0]), y=float(ego_xy[1]),
                 heading=round(heading, 5), speed_kmh=round(float(v.speed_km_h), 3),
                 steering=round(float(action[0]), 5), throttle_brake=float(action[1]),
+                steer_raw=round(raw_steer, 5), throttle_raw=raw_thr,
                 steer_limited=bool(limiter.s_limited_now),
                 throttle_limited=bool(limiter.t_limited_now),
                 lat_err=round(lat, 4),
@@ -867,6 +870,7 @@ def run(quick=False, render=False, speed_kmh=DEFAULT_SPEED_KMH,
         _save_csv(out_dir / "drive_log.csv", rows)
         _save_injections(out_dir / "injection_log.csv", inj_records)
         _plot(out_dir, rows, inj_records, metrics, ref_x, ref_y)
+        _plot_inject_random(out_dir, inj_records, metrics)
 
         if verbose:
             _print_report(metrics, inj_records, out_dir)
@@ -1080,8 +1084,14 @@ def _plot(out_dir, rows, inj_records, metrics, ref_x, ref_y):
             alpha=0.55, label="reference")
     ax.plot([r["x"] for r in rows], [r["y"] for r in rows], "r-", lw=0.9, label="driven")
     if inj_xy:
-        ax.plot([p[0] for p in inj_xy], [p[1] for p in inj_xy], "kx", ms=5,
-                label=f"injections ({len(inj_xy)})")
+        # 按方向着色: 红 x = 左偏, 蓝 x = 右偏 (随机/交替一眼看得出)
+        for side, color, tag in ((1, "tab:red", "L"), (-1, "tab:blue", "R")):
+            pts = [(r["x"], r["y"]) for r in inj_records
+                   if (r["lateral_cmd_m"] >= 0) == (side > 0)]
+            if pts:
+                ax.plot([p[0] for p in pts], [p[1] for p in pts], "x", color=color, ms=5,
+                        label=f"inject {tag} ({len(pts)})")
+        ax.plot([], [], "k,", label=f"total injections ({len(inj_xy)})")
     ax.set_aspect("equal")
     ax.set_title("Driven trajectory + injection points")
     ax.set_xlabel("x (m)")
@@ -1127,21 +1137,31 @@ def _plot(out_dir, rows, inj_records, metrics, ref_x, ref_y):
     ax.grid(alpha=0.3)
 
     ax = axes[2][0]
-    ax.plot(ts, steer, lw=0.6, color="tab:blue")
+    if "steer_raw" in rows[0]:
+        ax.plot(ts, [r["steer_raw"] for r in rows], lw=0.5, color="tab:gray", alpha=0.7,
+                label="raw (controller)")
+    ax.plot(ts, steer, lw=0.8, color="tab:blue", label="applied (after slew limit)")
     ax.axhline(STEER_SAT_LEVEL, color="r", ls="--", lw=0.8, label=f"sat {STEER_SAT_LEVEL}")
     ax.axhline(-STEER_SAT_LEVEL, color="r", ls="--", lw=0.8)
     ax.set_title(f"Steering (sat run max {metrics['steer_sat_run_max_s']:.1f} s)")
     ax.set_xlabel("t (s)")
     ax.set_ylabel("normalized")
-    ax.legend(fontsize=8)
+    ax.legend(fontsize=8, loc="lower right")
     ax.grid(alpha=0.3)
 
     ax = axes[2][1]
-    ax.plot(ts, thr, lw=0.6, color="tab:orange")
+    if "throttle_raw" in rows[0]:
+        ax.plot(ts, [r["throttle_raw"] for r in rows], lw=0.5, color="tab:gray", alpha=0.7,
+                label="raw (controller)")
+    ax.plot(ts, thr, lw=0.8, color="tab:orange", label="applied (after slew/brake limit)")
     ax.axhline(0, color="k", lw=0.5)
+    if metrics.get("brake_max", 0) > 0:
+        ax.axhline(-metrics["brake_max"], color="tab:red", ls=":", lw=0.8,
+                   label=f"brake cap -{metrics['brake_max']:g}")
     ax.set_title("Throttle (+) / brake (-)")
     ax.set_xlabel("t (s)")
     ax.set_ylabel("normalized")
+    ax.legend(fontsize=8, loc="lower right")
     ax.grid(alpha=0.3)
 
     # 指令变化率: 看指令整形是否兑现 (红色虚线是限幅值)
@@ -1156,7 +1176,9 @@ def _plot(out_dir, rows, inj_records, metrics, ref_x, ref_y):
     if metrics.get("throttle_rate_max", 0) > 0:
         ax.axhline(metrics["throttle_rate_max"], color="tab:red", ls=":", lw=0.8,
                    label="throttle limit")
-    ax.set_title("Command rate (slew limit)")
+    ax.set_title(f"Command rate (clipped: steer "
+                 f"{100.0 * metrics['steer_rate_limited_ratio']:.1f}% / throttle "
+                 f"{100.0 * metrics['throttle_rate_limited_ratio']:.1f}% of ticks)")
     ax.set_xlabel("t (s)")
     ax.set_ylabel("1/s")
     ax.legend(fontsize=8)
@@ -1184,6 +1206,72 @@ def _plot(out_dir, rows, inj_records, metrics, ref_x, ref_y):
         f"({100.0 * rec['rate']:.0f}%)", fontsize=12)
     fig.tight_layout()
     fig.savefig(out_dir / "plots.png", dpi=130)
+    plt.close(fig)
+
+
+
+def _plot_inject_random(out_dir, inj_records, metrics):
+    """随机性专图: 方向序列 / 横向幅值 / 航向幅值一眼看全。"""
+    if not inj_records:
+        return
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+
+    inj = metrics["inject"]
+    idx = np.arange(1, len(inj_records) + 1)
+    lat = np.array([r["lateral_cmd_m"] for r in inj_records])
+    head = np.array([r["heading_cmd_deg"] for r in inj_records])
+    colors = ["tab:red" if v >= 0 else "tab:blue" for v in lat]
+
+    fig, axes = plt.subplots(3, 1, figsize=(13, 10))
+
+    # (1) 带符号横向幅值: 每根柱子就是一次注入, 颜色 = 方向
+    ax = axes[0]
+    ax.vlines(idx, 0, lat, color=colors, lw=1.6)
+    ax.scatter(idx, lat, c=colors, s=16, zorder=3)
+    ax.axhline(0, color="k", lw=0.6)
+    for y in (inj["lateral_min_m"], inj["lateral_max_m"]):
+        ax.axhline(y, color="gray", ls="--", lw=0.8)
+        ax.axhline(-y, color="gray", ls="--", lw=0.8)
+    ax.set_title(f"Signed lateral offset per injection (L={inj['left_count']} / R={inj['right_count']}, "
+                 f"side_mode={inj['side_mode']})")
+    ax.set_xlabel("injection #")
+    ax.set_ylabel("lateral (m)")
+    ax.grid(alpha=0.3)
+
+    # (2) 航向幅值: 与横向同侧, 但幅值独立抽
+    ax = axes[1]
+    ax.vlines(idx, 0, head, color=colors, lw=1.6)
+    ax.scatter(idx, head, c=colors, s=16, zorder=3)
+    ax.axhline(0, color="k", lw=0.6)
+    for y in (inj["heading_min_deg"], inj["heading_max_deg"]):
+        ax.axhline(y, color="gray", ls="--", lw=0.8)
+        ax.axhline(-y, color="gray", ls="--", lw=0.8)
+    ax.set_title(f"Signed heading offset per injection "
+                 f"(|heading| {inj['heading_abs_min_deg']}-{inj['heading_abs_max_deg']} deg, "
+                 f"mean {inj['heading_abs_mean_deg']})")
+    ax.set_xlabel("injection #")
+    ax.set_ylabel("heading (deg)")
+    ax.grid(alpha=0.3)
+
+    # (3) 幅值散布: 横/纵幅值互相独立 → 点应均匀铺满矩形
+    ax = axes[2]
+    ax.scatter(np.abs(lat), np.abs(head), c=colors, s=18, alpha=0.8)
+    ax.axvline(inj["lateral_min_m"], color="gray", ls="--", lw=0.8)
+    ax.axvline(inj["lateral_max_m"], color="gray", ls="--", lw=0.8)
+    ax.set_xlim(0.0, max(inj["lateral_max_m"] + 0.5, float(np.abs(lat).max()) + 0.3))
+    ax.set_xlabel("|lateral| (m)")
+    ax.set_ylabel("|heading| (deg)")
+    ax.set_title("Amplitude scatter (red=L, blue=R): uniform over the allowed box, not a fixed pair")
+    ax.grid(alpha=0.3)
+
+    fig.suptitle(f"Injection randomness: {inj['count']} injections, "
+                 f"|lat| {inj['lateral_abs_min_m']}-{inj['lateral_abs_max_m']} m "
+                 f"(mean {inj['lateral_abs_mean_m']}), seed={inj['seed']}", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(out_dir / "inject_random.png", dpi=130)
     plt.close(fig)
 
 

@@ -873,6 +873,8 @@ rows ─► F30–F35 统计 ─► F36–F43 判据 ─► passed / exit code
        j_k = \frac{a_k-a_{k-1}}{DT} \]
 - 判据：`cmd_steer_rate_max <= 2.0 /s`、`cmd_throttle_rate_max <= 2.5 /s`、
   `accel_abs_max_mps2 <= 6.5`；另报告 p95 与限幅占比。
+- `drive_log.csv` 同时保存整形前原始值 `steer_raw` / `throttle_raw`，用于对比画图
+  （`plots.png` 第 3 行灰色虚线 = 原始指令，实线 = 限幅后实际下发值）。
 - **加速度判据只统计车身在路面内的 tick**：
   \[ a_k\ \text{计入统计} \iff \max_{|j-k|\le 0.3\,{\rm s}} |e_{lat,j}| \le
      L_{\rm edge} - w_{\rm body} \]
