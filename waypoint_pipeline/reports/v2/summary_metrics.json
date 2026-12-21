@@ -1,0 +1,38 @@
+{
+  "version": "v2",
+  "title": "E1 DINOv3 1-4圈",
+  "note": "",
+  "created_at": "2026-11-19 12:31:25",
+  "baseline_id": "baseline-v2",
+  "code_fingerprint": "9ad83ef5d9e7",
+  "sources": {
+    "ckpt": "output/training/dinov3_best.pt",
+    "predict_dir": "/home/wl/下载/wlwork/auto-drive-1/waypoint_pipeline/output/training/predict_dinov3",
+    "closed_loop_dir": null,
+    "dataset": "/home/wl/下载/wlwork/auto-drive-1/waypoint_pipeline/output/dataset_waypoints_5laps.npz"
+  },
+  "metrics": {
+    "ade_m": 0.9337,
+    "fde_m": 1.6015,
+    "rmse_per_point_m": [
+      0.1933,
+      0.4057,
+      0.6207,
+      0.8584,
+      1.1581,
+      1.6015
+    ],
+    "val_laps": [
+      5
+    ],
+    "train_samples": 6178,
+    "val_samples": 1096,
+    "best_epoch": 243,
+    "closed_loop": null
+  },
+  "diagnosis": [
+    "离线 ADE 0.9 m、FDE 1.6 m：达到离线可用线。",
+    "首点误差已很大，远端必然发散：先看样本图是否系统性偏短/偏长。",
+    "验证圈 72 km/h 是训练未见速度：重点看速度分桶与闭环高速表现。"
+  ]
+}

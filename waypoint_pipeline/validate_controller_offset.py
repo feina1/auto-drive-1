@@ -40,6 +40,7 @@ waypoints 生成 (make_wp_merge, 不是 make_wp):
   injection_log.csv  每次注入的数值与恢复结果
   plots.png          轨迹 / 横向误差 / 航向误差 / 速度 / steer / throttle
   inject_random.png  随机性专图: 每次注入的方向与幅值 / 幅值散布
+  topdown_10x10.png  10x10 俯视图拼图: 一次注入占一格, 参考线居中, 每次覆盖保存
 
 窗口提示 (--render; 屏显英文, 控制台中文):
   距下次注入 <= --pre-warn-m 先出 "INCOMING INJECTION #n" (带本次随机幅度);
@@ -458,7 +459,7 @@ def run(quick=False, render=False, speed_kmh=DEFAULT_SPEED_KMH,
         throttle_rate_max=DEFAULT_THROTTLE_RATE_MAX,
         brake_max=DEFAULT_BRAKE_MAX,
         align_velocity=True, notify=False, inject_mode="teleport", snap_on_inject=False,
-        snap_on_countdown=False,
+        snap_on_countdown=False, topdown=True,
         merge_m=DEFAULT_MERGE_M, heading_blend=MERGE_HEADING_BLEND, verbose=True):
     if inject_mode != "teleport":
         raise SystemExit(f"[offset] --inject-mode {inject_mode} 尚未实现; 当前只支持 teleport")
@@ -530,6 +531,7 @@ def run(quick=False, render=False, speed_kmh=DEFAULT_SPEED_KMH,
     rows, inj_records = [], []
     scope_hist = deque(maxlen=max(2, int(round(scope_window / DT))))
     overlay_np, banner = None, None
+    montage = TopdownMontage(out_dir, seed=seed) if topdown else None
     wall_start = time.time()
 
     odo = 0.0
@@ -671,6 +673,13 @@ def run(quick=False, render=False, speed_kmh=DEFAULT_SPEED_KMH,
                     complete=False, _sat_run=0,
                 )
                 inj_records.append(inj_cur)
+                if montage is not None:
+                    try:
+                        p = montage.add(ref, ego_xy, heading, inj_cur)
+                        if verbose:
+                            print(f"[offset]   俯视图 {p}", flush=True)
+                    except Exception as exc:
+                        print(f"[offset]   俯视图失败 ({type(exc).__name__}: {exc})", flush=True)
                 next_inject_odo = odo + float(inject_every_m)
                 next_plan = _plan(inj_count + 1)      # 下一颗子弹: 重新抽幅值
                 countdown_step = None
@@ -880,6 +889,8 @@ def run(quick=False, render=False, speed_kmh=DEFAULT_SPEED_KMH,
             overlay_np.close()
         if banner is not None:
             banner.close()
+        if montage is not None:
+            montage.close()
         env.close()
 
 
@@ -1275,6 +1286,132 @@ def _plot_inject_random(out_dir, inj_records, metrics):
     plt.close(fig)
 
 
+class TopdownMontage:
+    """10x10 俯视图拼图: 一张图预留 100 个格子, 每次注入填一格并覆盖保存。
+
+    每个小格换到"参考线局部坐标" (x=沿路里程, y=横向偏移, 左正右负):
+    参考线固定在 y=0, 正好是格子的水平中线; 红车相对中线偏了几米、车头
+    和中线夹角几度, 直接读格子就行, 不用再猜图中心是谁。
+    图中: 蓝实线=参考线(格子中线), 灰虚线=车道分隔线(±0.5 车道宽),
+    深灰实线=路面边缘(±1.5 车道宽), 红矩形=注入后的自车, 红箭头=车头方向,
+    黑点线=横向偏移, 左上角文字=注入编号 / 横向偏差 / 航向误差。
+    只用于目视核对, 不参与判据, 也不影响控制。
+    产物 <out>/topdown_10x10.png (满 100 格自动开 _p02), 每次覆盖同一个文件。
+    """
+
+    N = 10                 # 10 x 10 = 100 格
+    HALF_M = 7.5           # 每格显示 ±7.5 m
+    CAR_L, CAR_W = 4.5, 1.85
+
+    def __init__(self, out_dir, seed=None):
+        import matplotlib
+
+        matplotlib.use("Agg", force=True)
+        import matplotlib.pyplot as plt
+        from matplotlib.patches import Rectangle
+
+        self._plt, self._Rectangle = plt, Rectangle
+        self.out_dir = Path(out_dir)
+        self.seed = seed
+        self.page = 0
+        self.filled = 0
+        self.fig = None
+        self._new_page()
+
+    def _new_page(self):
+        if self.fig is not None:
+            self._plt.close(self.fig)
+        self.page += 1
+        self.filled = 0
+        self.fig, axes = self._plt.subplots(self.N, self.N, figsize=(15.0, 15.0))
+        self.axes = axes.ravel()
+        for ax in self.axes:                     # 100 个空格先摆好, 填一格画一格
+            ax.set_xlim(-self.HALF_M, self.HALF_M)
+            ax.set_ylim(-self.HALF_M, self.HALF_M)
+            ax.set_aspect("equal")
+            ax.set_xticks([])
+            ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_color("0.88")
+        name = "topdown_10x10.png" if self.page == 1 else f"topdown_10x10_p{self.page:02d}.png"
+        self.path = self.out_dir / name
+
+    def add(self, ref: ReferencePath, ego_xy, heading, inj):
+        """把一次注入画进下一格, 返回拼图路径。"""
+        ax = self.axes[self.filled]
+        half = self.HALF_M
+        s0 = float(inj["s_car_m"])
+        p0 = np.asarray(ref.point_at(s0), dtype=float)
+        theta0 = float(np.asarray(ref.tangent_at(s0), dtype=float)[0])
+        tx, ty = math.cos(theta0), math.sin(theta0)      # x 轴 = 参考线切向
+        nx0, ny0 = -ty, tx                              # y 轴 = 左法向
+
+        d = np.arange(-half, half + 0.25, 1.0)
+        pts = np.asarray(ref.point_at(s0 + d), dtype=float) - p0
+        th = np.asarray(ref.tangent_at(s0 + d), dtype=float)
+
+        ax.set_axis_on()
+        for sp in ax.spines.values():
+            sp.set_color("black")
+        for off_w, style, color, lw in ((0.5, "--", "0.6", 0.6),
+                                        (1.5, "-", "0.35", 0.9)):
+            for sgn in (-1, 1):
+                q = pts + (sgn * off_w * LANE_WIDTH) * np.stack(
+                    [-np.sin(th), np.cos(th)], axis=1)
+                ax.plot(q[:, 0] * tx + q[:, 1] * ty,               # 投到局部系
+                        q[:, 0] * nx0 + q[:, 1] * ny0,
+                        style, color=color, lw=lw)
+        ax.axhline(0.0, color="tab:blue", lw=1.0)     # 参考线 = 格子水平中线
+
+        ego = np.asarray(ego_xy, dtype=float) - p0
+        ex = float(ego[0] * tx + ego[1] * ty)
+        ey = float(ego[0] * nx0 + ego[1] * ny0)
+        dpsi = float(inj["heading_err_deg"])
+        ax.plot([0.0, ex], [0.0, ey], "k:", lw=0.7)
+        ax.plot([0.0], [0.0], "o", color="tab:blue", ms=2.0)
+        ax.add_patch(self._Rectangle((ex - self.CAR_L / 2, ey - self.CAR_W / 2),
+                                     self.CAR_L, self.CAR_W, angle=dpsi,
+                                     rotation_point="center", facecolor="tab:red",
+                                     edgecolor="darkred", alpha=0.9))
+        ang = math.radians(dpsi)
+        ax.annotate("", xy=(ex + 4.5 * math.cos(ang), ey + 4.5 * math.sin(ang)),
+                    xytext=(ex, ey),
+                    arrowprops=dict(arrowstyle="->", color="tab:red", lw=1.0))
+
+        lat_cmd = float(inj["lateral_cmd_m"])
+        ax.text(-half + 0.3, half - 0.4,
+                f"#{int(inj['idx'])} {lat_cmd:+.1f} m {dpsi:+.0f} deg",
+                fontsize=5.5, va="top",
+                color="tab:red" if lat_cmd > 0 else "tab:blue")
+        ax.set_xlim(-half, half)
+        ax.set_ylim(-half, half)
+        ax.set_aspect("equal")
+        ax.set_xticks([])
+        ax.set_yticks([])
+
+        self.filled += 1
+        self._save()
+        dst = self.path
+        if self.filled >= self.N * self.N:            # 满 100 格 → 下一张拼图
+            self._new_page()
+        return dst
+
+    def _save(self):
+        self.fig.suptitle(
+            f"Teleport injection, top-down — page {self.page}, {self.filled}/{self.N * self.N} slots"
+            + (f"  (seed={self.seed})" if self.seed is not None else "")
+            + "\nblue = reference = panel centre | grey dashed / solid = lane divider / road edge | "
+              "red = ego right after injection | corner text: red = left of ref, blue = right",
+            fontsize=10)
+        self.fig.subplots_adjust(left=0.01, right=0.99, top=0.945, bottom=0.01,
+                                 wspace=0.10, hspace=0.16)
+        self.fig.savefig(self.path, dpi=100)
+
+    def close(self):
+        if self.fig is not None:
+            self._plt.close(self.fig)
+
+
 def _print_report(metrics, inj_records, out_dir):
     rec = metrics["recovery"]
     print(f"[offset] 完成: laps={metrics['laps']} aborted={metrics['aborted']} "
@@ -1381,6 +1518,8 @@ def main():
                         help="--render 下每次注入存一张截图 (取证 Banner)")
     parser.add_argument("--snap-on-countdown", action="store_true",
                         help="--render 下每次倒数开始时存一张截图 (取证 5 m 倒数)")
+    parser.add_argument("--no-topdown", action="store_true",
+                        help="不画 10x10 俯视图拼图 (默认存 <out>/topdown_10x10.png)")
     parser.add_argument("--quiet", action="store_true", help="不打印逐次注入明细")
     args = parser.parse_args()
 
@@ -1403,6 +1542,7 @@ def main():
         align_velocity=not args.no_align_velocity, notify=args.notify,
         inject_mode=args.inject_mode, snap_on_inject=args.snap_on_inject,
         snap_on_countdown=args.snap_on_countdown,
+        topdown=not args.no_topdown,
         merge_m=args.merge_m, heading_blend=args.heading_blend, verbose=not args.quiet,
     )
     raise SystemExit(0 if m["passed"] else 1)

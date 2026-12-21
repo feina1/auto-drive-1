@@ -71,19 +71,31 @@ class Frames:
         if not self.npz_path.exists():
             raise FileNotFoundError(f"数据集不存在: {self.npz_path}")
         d = np.load(self.npz_path, allow_pickle=False)
-        self.wp = d["wp_ego"].astype(np.float32)                 # [N,6,2]
+        # 偏移采集数据 (record_offset.py) 字段名不同: wp_actual/img/steer/split
+        offset_schema = "wp_actual" in d and "wp_ego" not in d
+        self.wp = d["wp_actual" if offset_schema else "wp_ego"].astype(np.float32)   # [N,6,2]
         self.speed = d["speed_kmh"].astype(np.float32)
-        self.steering = d["steering"].astype(np.float32)
+        self.steering = d["steer" if offset_schema else "steering"].astype(np.float32)
         self.t = d["t"].astype(np.float32)
         self.lap = d["lap"].astype(np.int32) if "lap" in d else np.zeros(len(self.t), np.int32)
         self.lap_t = d["lap_t"].astype(np.float32) if "lap_t" in d else self.t
         self.yaw_rate = d["yaw_rate"].astype(np.float32) if "yaw_rate" in d else np.zeros(len(self.t), np.float32)
-        self.image = d["image_path"] if "image_path" in d else np.array([""] * len(self.t))
+        if offset_schema:
+            self.image = d["img"]
+        else:
+            self.image = d["image_path"] if "image_path" in d else np.array([""] * len(self.t))
         self.wp_count = int(self.wp.shape[1])
         self.image_mask = np.array([str(x) != "" for x in self.image], dtype=bool)
-        # 旧单圈数据没有圈号, 用采集时的 9:1 时间序划分兜底
-        self.legacy_train_mask = d["train_mask"].astype(bool) if "train_mask" in d else None
-        self.legacy_val_mask = d["val_mask"].astype(bool) if "val_mask" in d else None
+        # 旧单圈数据没有圈号, 用采集时的 9:1 时间序划分兜底; 偏移数据用自带 split
+        if "train_mask" in d:
+            self.legacy_train_mask = d["train_mask"].astype(bool)
+            self.legacy_val_mask = d["val_mask"].astype(bool)
+        elif "split" in d:
+            self.legacy_train_mask = d["split"].astype(np.int8) == 0
+            self.legacy_val_mask = d["split"].astype(np.int8) == 1
+        else:
+            self.legacy_train_mask = None
+            self.legacy_val_mask = None
 
     def __len__(self):
         return len(self.wp)
