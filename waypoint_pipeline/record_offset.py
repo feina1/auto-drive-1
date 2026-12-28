@@ -24,6 +24,7 @@
     python3 record_offset.py --speeds 40,48,56,64,72 --version v1 --max-injections 20
     python3 record_offset.py --speeds 24,32,40,48,56,64,72,80 --version v2 \
         --max-injections 50 --recover-ratio 0.2 --max-seconds-per-speed 1700
+    python3 record_offset.py --speeds 50 --laps 8 --version v3 --recover-ratio 0.2
 """
 from __future__ import annotations
 
@@ -129,7 +130,7 @@ def record(speeds, version="v1", out_root=None, overwrite=False, seed=0,
            img_dt_cruise=DEFAULT_IMG_DT_CRUISE,
            recover_tail_s=DEFAULT_RECOVER_TAIL_S,
            max_injections=DEFAULT_MAX_INJ, max_seconds_per_speed=DEFAULT_MAX_S_PER_SPEED,
-           merge_m=0.0, steer_rate_max=2.0, throttle_rate_max=2.5, brake_max=0.6,
+           laps=0, merge_m=0.0, steer_rate_max=2.0, throttle_rate_max=2.5, brake_max=0.6,
            recover_ratio=DEFAULT_RECOVER_RATIO, val_frac=DEFAULT_VAL_FRAC,
            verbose=True):
     out_root = Path(out_root or (config.OUT_DIR / "record_offset"))
@@ -149,6 +150,7 @@ def record(speeds, version="v1", out_root=None, overwrite=False, seed=0,
     ctrl = GeometricController(params)
     limiter = CommandLimiter(steer_rate_max, throttle_rate_max, DT, brake_max)
     rng = np.random.default_rng(seed)
+    lap_target_m = float(laps) * ref.L if laps and laps > 0 else None
 
     speeds = [float(s) for s in speeds]
     frames, samples = [], []
@@ -165,7 +167,8 @@ def record(speeds, version="v1", out_root=None, overwrite=False, seed=0,
 
     if verbose:
         print(f"[record] 版本 {version} → {run_dir}", flush=True)
-        print(f"[record] 速度档 {speeds} km/h, 每 {inject_every_m:g} m 注入一次, "
+        lap_note = f" × {laps} 圈" if lap_target_m is not None else ""
+        print(f"[record] 速度档 {speeds} km/h{lap_note}, 每 {inject_every_m:g} m 注入一次, "
               f"|lat| {lateral_min}-{lateral_max} m, |heading| "
               f"{heading_min_deg}-{heading_max_deg}°, side={side_mode}, seed={seed}",
               flush=True)
@@ -214,7 +217,8 @@ def record(speeds, version="v1", out_root=None, overwrite=False, seed=0,
 
                 # ---- 注入 (幅值/方向与验证脚本同一套抽样规则) ----
                 injected = False
-                if (odo >= next_inject_odo
+                if (odo >= next_inject_odo and tail_until is None
+                        and (lap_target_m is None or odo < lap_target_m)
                         and speed_kmh >= SPEED_READY_FRAC * speed):
                     if side_mode == "random":
                         s = int(rng.choice((-1, 1)))
@@ -343,8 +347,11 @@ def record(speeds, version="v1", out_root=None, overwrite=False, seed=0,
                     seg_abort = "collision"
                     stop = True
                 elif tail_until is None:
-                    # 注入次数/时间到点后再跑 3.5 s, 给最后几帧留出未来 3 s 的 GT
-                    if seg_inj >= max_injections:
+                    # 到点后再跑 3.5 s, 给最后几帧留出未来 3 s 的 GT
+                    if lap_target_m is not None:
+                        if odo >= lap_target_m:
+                            tail_until, tail_reason = sim_t + config.WP_HORIZON_S + 0.5, "max_laps"
+                    elif seg_inj >= max_injections:
                         tail_until, tail_reason = sim_t + config.WP_HORIZON_S + 0.5, "max_injections"
                     elif sim_t >= max_seconds_per_speed:
                         tail_until, tail_reason = sim_t + config.WP_HORIZON_S + 0.5, "timeout"
@@ -369,7 +376,7 @@ def record(speeds, version="v1", out_root=None, overwrite=False, seed=0,
         side_mode=side_mode, warmup_m=warmup_m,
         img_dt_recover=img_dt_recover, img_dt_cruise=img_dt_cruise,
         recover_tail_s=recover_tail_s, max_injections=max_injections,
-        max_seconds_per_speed=max_seconds_per_speed, merge_m=merge_m,
+        max_seconds_per_speed=max_seconds_per_speed, laps=laps, merge_m=merge_m,
         steer_rate_max=steer_rate_max, throttle_rate_max=throttle_rate_max,
         brake_max=brake_max, recover_ratio=recover_ratio, val_frac=val_frac,
         params_source=params_source, ref_len_m=round(ref.L, 1),
@@ -492,8 +499,8 @@ def _write_outputs(run_dir, version, frames, samples, cfg):
     lines = [
         f"# 偏移回线数据 {version}", "",
         f"- 时间: {meta['created_at']}  git: {meta['git_commit'] or 'n/a'}",
-        f"- 速度档: {cfg['speeds']} km/h, 每 {cfg['inject_every_m']:g} m 注入一次, "
-        f"共 {cfg['inj_total']} 次注入",
+        f"- 速度档: {cfg['speeds']} km/h" + (f" × {cfg['laps']} 圈" if cfg.get("laps") else "") +
+        f", 每 {cfg['inject_every_m']:g} m 注入一次, 共 {cfg['inj_total']} 次注入",
         f"- 注入幅度: 横向 {cfg['lateral_min']}-{cfg['lateral_max']} m, "
         f"航向 {cfg['heading_min_deg']}-{cfg['heading_max_deg']}°, "
         f"方向 {cfg['side_mode']}, seed={cfg['seed']}",
@@ -533,6 +540,8 @@ def main():
     parser.add_argument("--max-injections", type=int, default=DEFAULT_MAX_INJ,
                         help="每档速度的注入次数 (默认 20)")
     parser.add_argument("--max-seconds-per-speed", type=float, default=DEFAULT_MAX_S_PER_SPEED)
+    parser.add_argument("--laps", type=int, default=0,
+                        help="按圈数停止 (如 8); 设置后忽略 --max-injections / --max-seconds-per-speed")
     parser.add_argument("--merge-m", type=float, default=0.0, help="wp_ref 合并长度, 0=自动")
     parser.add_argument("--steer-rate-max", type=float, default=2.0)
     parser.add_argument("--throttle-rate-max", type=float, default=2.5)
@@ -556,7 +565,8 @@ def main():
            side_mode=args.side_mode, warmup_m=args.warmup_m,
            img_dt_recover=args.img_dt_recover, img_dt_cruise=args.img_dt_cruise,
            recover_tail_s=args.recover_tail_s, max_injections=args.max_injections,
-           max_seconds_per_speed=args.max_seconds_per_speed, merge_m=args.merge_m,
+           max_seconds_per_speed=args.max_seconds_per_speed, laps=args.laps,
+           merge_m=args.merge_m,
            steer_rate_max=args.steer_rate_max,
            throttle_rate_max=args.throttle_rate_max, brake_max=args.brake_max,
            recover_ratio=args.recover_ratio, val_frac=args.val_frac,
