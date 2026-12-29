@@ -1,0 +1,13 @@
+{
+ "npz": "/home/wl/下载/wlwork/auto-drive-1/waypoint_pipeline/output/record_offset/v3/dataset_offset_v3.npz",
+ "feature_cache": "output/record_offset/v4_spatial/dataset_v4_spatial_features.npz",
+ "feat_dim": 3456,
+ "feature_mode": "spatial_2x4",
+ "val_laps": [],
+ "train_samples": 8532,
+ "val_samples": 1539,
+ "best_epoch": 258,
+ "best_val_ade_m": 0.32464879751205444,
+ "zero_prop": true,
+ "train_stride": 1
+}

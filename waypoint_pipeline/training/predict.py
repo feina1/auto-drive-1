@@ -74,7 +74,8 @@ def predict_tinycnn(model, ckpt, frames, val_laps, device, limit=0):
 
 
 @torch.no_grad()
-def predict_dinov3_online(encoder, processor, model, frames, va, device, zero_prop=False):
+def predict_dinov3_online(encoder, processor, model, frames, va, device, zero_prop=False,
+                          feature_mode="mean"):
     """没有特征缓存时, 现场对验证帧提特征 (需要 DINOv3 权重)."""
     from PIL import Image
 
@@ -83,11 +84,15 @@ def predict_dinov3_online(encoder, processor, model, frames, va, device, zero_pr
     for i in range(0, len(va), bs):
         idx = va[i:i + bs]
         imgs = [Image.open(frames.image_abs(int(j))).convert("RGB") for j in idx]
-        inputs = processor(images=imgs, return_tensors="pt")
-        out = encoder(inputs["pixel_values"].to(device))
-        cls = out.last_hidden_state[:, 0]
-        patches = out.last_hidden_state[:, 1:].mean(dim=1)
-        feat = (cls + patches) / 2.0
+        if feature_mode == "spatial_2x4":
+            from components.dinov3 import extract_features_spatial
+            feat = extract_features_spatial(encoder, processor, imgs).to(device)
+        else:
+            inputs = processor(images=imgs, return_tensors="pt")
+            out = encoder(inputs["pixel_values"].to(device))
+            cls = out.last_hidden_state[:, 0]
+            patches = out.last_hidden_state[:, 1:].mean(dim=1)
+            feat = (cls + patches) / 2.0
         prop = torch.from_numpy(np.stack([
             frames.speed[idx] / 72.0, frames.steering[idx] / 0.6], axis=1)).float().to(device)
         if zero_prop:
@@ -213,7 +218,8 @@ def main():
             if args.limit > 0:
                 va = va[:args.limit]
             pred = predict_dinov3_online(encoder, processor, model, frames, va, device,
-                                         ckpt.get("zero_prop", False))
+                                         ckpt.get("zero_prop", False),
+                                         ckpt.get("config", {}).get("feature_mode", "mean"))
             src, kind = va, "image"
     else:
         pred, src, used_laps, kind = predict_tinycnn(model, ckpt, frames, val_laps,

@@ -97,6 +97,7 @@ def make_loaders(args, frames, device):
         model = build_model("dinov3", wp_count=frames.wp_count,
                             feat_dim=cache["meta"]["feat_dim"], hidden_dim=args.hidden_dim)
         info = dict(feature_cache=str(cache_path), feat_dim=cache["meta"]["feat_dim"],
+                    feature_mode=cache["meta"].get("feature_mode", "mean"),
                     val_laps=[int(x) for x in val_laps])
     else:
         tr, va, val_laps = frames.lap_split(val_laps)
@@ -208,6 +209,7 @@ def main():
                 "model_state": model.state_dict(),
                 "config": dict(backbone=args.backbone, wp_count=frames.wp_count,
                                feat_dim=split_info.get("feat_dim", 384),
+                               feature_mode=split_info.get("feature_mode", "mean"),
                                hidden_dim=args.hidden_dim,
                                image_size=list(split_info.get("image_size", [128, 72])),
                                prop_dim=2),

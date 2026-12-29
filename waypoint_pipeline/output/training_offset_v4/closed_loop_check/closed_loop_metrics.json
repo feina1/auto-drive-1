@@ -1,0 +1,20 @@
+{
+ "ckpt": "output/training_offset_v4/dinov3_best.pt",
+ "backbone": "dinov3",
+ "target_speed_kmh": 50.0,
+ "laps_done": 0,
+ "lap_times_s": [],
+ "completed": false,
+ "aborted": "max_seconds",
+ "frames": 600,
+ "duration_s": 60.0,
+ "lat_abs_mean_m": 0.1156,
+ "lat_abs_p95_m": 0.1808,
+ "lat_abs_max_m": 0.2028,
+ "offroad_ratio": 0.06,
+ "collision_frames": 0,
+ "speed_mean_kmh": 50.0,
+ "speed_min_kmh": 49.99,
+ "infer_count": 600,
+ "infer_ms": 8.09
+}

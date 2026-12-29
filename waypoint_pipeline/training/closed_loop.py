@@ -57,6 +57,9 @@ class Predictor:
         self.device = device
         self.model, self.ckpt = load_checkpoint(ckpt_path, device=device)
         self.backbone = self.ckpt["config"]["backbone"]
+        cfg = self.ckpt.get("config", {})
+        self.feature_mode = cfg.get("feature_mode") or (
+            "spatial_2x4" if cfg.get("feat_dim", 384) != 384 else "mean")
         self.zero_prop = bool(self.ckpt.get("zero_prop", False))
         self.image_size = tuple(self.ckpt["config"].get("image_size", (128, 72)))
         self.encoder = self.processor = None
@@ -74,9 +77,12 @@ class Predictor:
         if self.zero_prop:
             prop = prop * 0.0
         if self.backbone == "dinov3":
-            from components.dinov3 import extract_features
+            from components.dinov3 import extract_features, extract_features_spatial
 
-            feat = extract_features(self.encoder, self.processor, [pil_img]).to(self.device)
+            if self.feature_mode == "spatial_2x4":
+                feat = extract_features_spatial(self.encoder, self.processor, [pil_img]).to(self.device)
+            else:
+                feat = extract_features(self.encoder, self.processor, [pil_img]).to(self.device)
             wp = self.model(feat, prop)
         else:
             from PIL import Image

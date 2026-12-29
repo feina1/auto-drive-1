@@ -84,9 +84,13 @@ def load_feature_cache(cache_path):
     """读取 extract_features.py 生成的缓存."""
     d = np.load(cache_path, allow_pickle=False)
     src = d["source_npz"] if "source_npz" in d else b""
+    fm = d["feature_mode"].item() if "feature_mode" in d else "mean"
+    if isinstance(fm, bytes):
+        fm = fm.decode("utf-8", "ignore")
     meta = {
         "source_npz": src.decode("utf-8", "ignore") if isinstance(src, bytes) else str(src),
         "feat_dim": int(d["features"].shape[1]),
+        "feature_mode": str(fm),
         "count": int(d["features"].shape[0]),
     }
     return dict(

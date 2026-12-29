@@ -71,3 +71,39 @@ def extract_features(encoder, processor, images_pil):
     patches = out.last_hidden_state[:, 1:].mean(dim=1)  # [B, 384]
     feat = (cls + patches) / 2.0
     return feat
+
+
+def extract_features_spatial(encoder, processor, images_pil, grid=(2, 4)):
+    """从 PIL 图片列表提取保留空间布局的 DINOv3 特征.
+
+    把 patch token 还原成二维网格 (H/patch × W/patch), 自适应池化到 grid (行×列),
+    再拼接 CLS token. 默认 2×4: (1 + 8) × 384 = 3456 维.
+
+    Args:
+        encoder: DINOv3 encoder (AutoModel)
+        processor: DINOv3 processor (AutoImageProcessor)
+        images_pil: PIL Image 列表
+        grid: (行, 列) 池化网格
+
+    Returns:
+        特征 tensor [B, 3456] (grid=(2,4) 时), CLS + 网格池化 patches
+    """
+    import torch
+    import torch.nn.functional as F
+
+    inputs = processor(images=images_pil, return_tensors="pt")
+    pixel_values = inputs["pixel_values"].to(next(encoder.parameters()).device)
+    with torch.no_grad():
+        out = encoder(pixel_values)
+    h = out.last_hidden_state
+    patch = int(getattr(encoder.config, "patch_size", 16))
+    n_reg = int(getattr(encoder.config, "num_register_tokens", 0))
+    gh = pixel_values.shape[-2] // patch
+    gw = pixel_values.shape[-1] // patch
+    cls = h[:, 0]                                      # [B, D]
+    patches = h[:, 1 + n_reg:1 + n_reg + gh * gw]      # [B, gh*gw, D]
+    d = patches.shape[-1]
+    patches = patches.view(patches.shape[0], gh, gw, d).permute(0, 3, 1, 2)
+    pooled = F.adaptive_avg_pool2d(patches, grid).flatten(2).transpose(1, 2)
+    pooled = pooled.reshape(pooled.shape[0], -1)       # [B, grid_h*grid_w*D]
+    return torch.cat([cls, pooled], dim=1)

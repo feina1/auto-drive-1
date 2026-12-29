@@ -7,12 +7,14 @@
 
     encoder, processor = load_encoder(device="cuda")
 """
-from .loader import get_model_path, check_weights, load_encoder, extract_features, WEIGHTS_DIR
+from .loader import (get_model_path, check_weights, load_encoder, extract_features,
+                     extract_features_spatial, WEIGHTS_DIR)
 
 __all__ = [
     "get_model_path",
     "check_weights",
     "load_encoder",
     "extract_features",
+    "extract_features_spatial",
     "WEIGHTS_DIR",
 ]

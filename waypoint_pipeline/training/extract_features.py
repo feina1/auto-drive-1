@@ -32,6 +32,9 @@ def main():
     parser.add_argument("--out", type=str, default=None, help="特征缓存输出路径 (.npz)")
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--feature-mode", type=str, default="mean",
+                        choices=["mean", "spatial_2x4"],
+                        help="mean=(CLS+patch均值)/2 384维; spatial_2x4=2x4网格 3456维")
     parser.add_argument("--limit", type=int, default=0, help="只处理前 N 帧 (调试)")
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -51,7 +54,8 @@ def main():
 
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
-    from components.dinov3 import check_weights, load_encoder
+    from components.dinov3 import (check_weights, load_encoder, extract_features,
+                                  extract_features_spatial)
 
     if not check_weights():
         raise SystemExit(
@@ -61,7 +65,7 @@ def main():
         )
 
     device = get_device(args.device)
-    print(f"[feat] device={device}")
+    print(f"[feat] device={device} feature_mode={args.feature_mode}")
     encoder, processor = load_encoder(device=str(device))
 
     features, src_index = [], []
@@ -70,15 +74,11 @@ def main():
     for start in range(0, len(idx), bs):
         chunk = idx[start:start + bs]
         imgs = [Image.open(frames.image_abs(int(i))).convert("RGB") for i in chunk]
-        inputs = processor(images=imgs, return_tensors="pt")
-        pix = inputs["pixel_values"].to(device)
-        import torch
-
-        with torch.no_grad():
-            out = encoder(pix)
-        cls = out.last_hidden_state[:, 0]
-        patches = out.last_hidden_state[:, 1:].mean(dim=1)
-        feat = ((cls + patches) / 2.0).detach().cpu().numpy().astype(np.float32)
+        if args.feature_mode == "spatial_2x4":
+            feat_t = extract_features_spatial(encoder, processor, imgs)
+        else:
+            feat_t = extract_features(encoder, processor, imgs)
+        feat = feat_t.detach().cpu().numpy().astype(np.float32)
         features.append(feat)
         src_index.extend(int(i) for i in chunk)
         done = min(start + bs, len(idx))
@@ -100,10 +100,12 @@ def main():
         t=frames.t[src_index],
         image_path=frames.image[src_index],
         source_npz=str(npz_path).encode("utf-8"),
+        feature_mode=np.array(args.feature_mode),
     )
     meta = dict(
         source_npz=str(npz_path), out=str(out_path), count=int(len(src_index)),
-        feat_dim=int(features.shape[1]), f_ps=round(len(src_index) / max(time.time() - t0, 1e-6), 1),
+        feat_dim=int(features.shape[1]), feature_mode=args.feature_mode,
+        f_ps=round(len(src_index) / max(time.time() - t0, 1e-6), 1),
         device=str(device),
     )
     write_json(out_path.with_suffix(".json"), meta)

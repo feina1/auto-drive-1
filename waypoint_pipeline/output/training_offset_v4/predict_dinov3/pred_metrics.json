@@ -1,0 +1,39 @@
+{
+ "ckpt": "output/training_offset_v4/dinov3_best.pt",
+ "backbone": "dinov3",
+ "val_laps": [],
+ "samples": 1539,
+ "input": "feature",
+ "ade_m": 0.3246,
+ "fde_m": 0.4681,
+ "rmse_per_point_m": [
+  0.1197,
+  0.2079,
+  0.2787,
+  0.3424,
+  0.401,
+  0.4681
+ ],
+ "groups": {
+  "by_lap": {
+   "0": {
+    "frames": 1539,
+    "speed_mean_kmh": 48.9,
+    "ade_m": 0.3246,
+    "fde_m": 0.4681
+   }
+  },
+  "by_speed": {
+   "0-45": {
+    "frames": 137,
+    "ade_m": 0.5927,
+    "fde_m": 0.8287
+   },
+   "45-52": {
+    "frames": 1402,
+    "ade_m": 0.2852,
+    "fde_m": 0.4164
+   }
+  }
+ }
+}
